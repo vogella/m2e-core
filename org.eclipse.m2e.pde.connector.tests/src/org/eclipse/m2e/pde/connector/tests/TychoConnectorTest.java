@@ -1,5 +1,5 @@
 /*******************************************************************************
- * Copyright (c) 2022, 2022 Hannes Wellmann and others
+ * Copyright (c) 2022, 2026 Hannes Wellmann and others
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License 2.0 which is available at
@@ -13,10 +13,12 @@
 
 package org.eclipse.m2e.pde.connector.tests;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
+import static org.eclipse.m2e.tests.common.MavenProjectHelpers.importProjects;
+import static org.eclipse.m2e.tests.common.MavenProjectHelpers.monitor;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import java.io.File;
 import java.io.IOException;
@@ -25,35 +27,41 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
 import org.codehaus.plexus.util.FileUtils;
+import org.eclipse.core.resources.ICommand;
 import org.eclipse.core.resources.IMarker;
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.IResourceChangeListener;
 import org.eclipse.core.resources.IncrementalProjectBuilder;
 import org.eclipse.core.resources.ProjectScope;
 import org.eclipse.core.resources.ResourcesPlugin;
 import org.eclipse.core.runtime.CoreException;
+import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.preferences.IEclipsePreferences;
 import org.eclipse.jdt.core.IClasspathEntry;
 import org.eclipse.jdt.core.IJavaProject;
 import org.eclipse.jdt.core.JavaCore;
 import org.eclipse.m2e.core.internal.IMavenConstants;
 import org.eclipse.m2e.core.project.ResolverConfiguration;
-import org.eclipse.m2e.tests.common.AbstractMavenProjectTestCase;
+import org.eclipse.m2e.tests.common.MavenProjectTest;
 import org.eclipse.m2e.tests.common.WorkspaceHelpers;
 import org.eclipse.pde.core.plugin.IPluginModelBase;
 import org.eclipse.pde.core.plugin.PluginRegistry;
 import org.eclipse.pde.core.project.IBundleProjectDescription;
 import org.eclipse.pde.internal.core.natures.FeatureProject;
 import org.eclipse.pde.internal.core.natures.PluginProject;
-import org.junit.Assert;
-import org.junit.Ignore;
-import org.junit.Test;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.Test;
 
 @SuppressWarnings("restriction")
-public class TychoConnectorTest extends AbstractMavenProjectTestCase {
+@MavenProjectTest
+public class TychoConnectorTest {
 
 	static final Set<String> PLUGIN_NATURES = Set.of(IBundleProjectDescription.PLUGIN_NATURE, JavaCore.NATURE_ID, IMavenConstants.NATURE_ID);
 	static final Set<String> PLUGIN_BUILDERS = Set.of(PluginProject.MANIFEST_BUILDER_ID, PluginProject.SCHEMA_BUILDER_ID,
@@ -62,8 +70,6 @@ public class TychoConnectorTest extends AbstractMavenProjectTestCase {
 			"org.eclipse.pde.ds.core.builder", JavaCore.BUILDER_ID, IMavenConstants.BUILDER_ID);
 	static final Set<String> FEATURE_NATURES = Set.of(FeatureProject.NATURE, IMavenConstants.NATURE_ID);
 	static final Set<String> FEATURE_BUILDERS = Set.of(FeatureProject.BUILDER_ID, IMavenConstants.BUILDER_ID);
-
-	// FIXME: requires the osgi.compatibility fragment.
 
 	private IProject importTychoProject(String name) throws IOException, CoreException {
 		return importProjects("projects/tycho", new String[] { name }, new ResolverConfiguration(), false, null)[0];
@@ -78,7 +84,7 @@ public class TychoConnectorTest extends AbstractMavenProjectTestCase {
 	}
 
 	@Test
-	@Ignore("This test currently only fails on the Jenkins CI")
+	@Disabled("This test currently only fails on the Jenkins CI")
 	public void importPomlessTychoPlugin() throws IOException, CoreException {
 		// TODO why .polyglot.META-INF ? Actually this should work without and m2e
 		// generates the file automatically!
@@ -91,7 +97,26 @@ public class TychoConnectorTest extends AbstractMavenProjectTestCase {
 	@Test
 	public void importTychoPluginWithDS() throws Exception {
 		IProject project = importTychoProject("pde.tycho.plugin.with.ds/pom.xml");
+
+		// Build project to run the DS annotation processor, which also updates the
+		// project build commends
+		CountDownLatch projectFileUpdated = new CountDownLatch(1);
+		IPath projectFile = IPath.fromOSString("pde.tycho.plugin.with.ds/.project");
+		IResourceChangeListener listener = event -> {
+			if (event.getDelta().findMember(projectFile) != null) {
+				projectFileUpdated.countDown();
+			}
+		};
+		project.getWorkspace().addResourceChangeListener(listener);
 		project.build(IncrementalProjectBuilder.FULL_BUILD, monitor);
+		for (int i = 0; !projectFileUpdated.await(200, TimeUnit.MILLISECONDS) && i < 5; i++) {
+			// For an unknown reason the
+			// org.eclipse.pde.ds.internal.annotations.AnnotationProcessor does not always
+			// participate on the first build.
+			System.out.println("importTychoPluginWithDS rebuild: " + i);
+			project.build(IncrementalProjectBuilder.FULL_BUILD, monitor);
+		}
+		project.getWorkspace().removeResourceChangeListener(listener);
 		
 		assertErrorFreeProjectWithBuildersAndNatures(project, PLUGIN_NATURES, PLUGIN_WITH_DS_BUILDERS);
 		assertPluginProjectExists(project, "pde.tycho.plugin.with.ds");
@@ -139,7 +164,7 @@ public class TychoConnectorTest extends AbstractMavenProjectTestCase {
 	private static void assertNaturesAndBuilders(IProject project, Set<String> expectedNatures,
 			Set<String> expectedBuilders) throws CoreException {
 		assertEquals(expectedNatures, Set.of(project.getDescription().getNatureIds()));
-		var actualBuilders = Arrays.stream(project.getDescription().getBuildSpec()).map(s -> s.getBuilderName());
+		var actualBuilders = Arrays.stream(project.getDescription().getBuildSpec()).map(ICommand::getBuilderName);
 		assertEquals(expectedBuilders, actualBuilders.collect(Collectors.toSet()));
 	}
 
@@ -148,12 +173,12 @@ public class TychoConnectorTest extends AbstractMavenProjectTestCase {
 		WorkspaceHelpers.assertNoErrors(project);
 		List<IMarker> markers = WorkspaceHelpers.findWarningMarkers(project);
 		markers.removeIf(ignoredWarnings);
-		Assert.assertEquals("Unexpected warning markers " + WorkspaceHelpers.toString(markers), 0, markers.size());
+		Assertions.assertEquals(0, markers.size(), "Unexpected warning markers " + WorkspaceHelpers.toString(markers));
 	}
 
 	static void assertPluginProjectExists(IProject project, String expectedBSN) {
 		IPluginModelBase model = PluginRegistry.findModel(project);
-		assertNotNull("No Plug-in exists with id: " + expectedBSN, model);
+		assertNotNull(model, "No Plug-in exists with id: " + expectedBSN);
 		assertEquals(expectedBSN, model.getPluginBase().getId());
 	}
 

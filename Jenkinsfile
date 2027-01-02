@@ -9,8 +9,8 @@ pipeline {
 		label 'ubuntu-latest'
 	}
 	tools {
-		maven 'apache-maven-3.9.11'
-		jdk 'temurin-jdk21-latest'
+		maven 'apache-maven-3.10.0'
+		jdk 'temurin-jdk25-latest'
 	}
 	stages {
 		stage('get m2e-core-tests') {
@@ -79,7 +79,6 @@ pipeline {
 							exit 1
 						fi
 						deployM2ERepository /home/data/httpd/download.eclipse.org/technology/m2e/snapshots/${M2E_VERSION}
-						deployM2ERepository /home/data/httpd/download.eclipse.org/technology/m2e/snapshots/latest
 					'''
 				}
 			}

@@ -1,5 +1,5 @@
 /*******************************************************************************
- * Copyright (c) 2024 Patrick Ziegler and others.
+ * Copyright (c) 2024, 2026 Patrick Ziegler and others.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License 2.0 which is available at
@@ -12,29 +12,35 @@
  *******************************************************************************/
 package org.eclipse.m2e.pde.ui;
 
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotEquals;
-import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import org.eclipse.jface.wizard.WizardDialog;
 import org.eclipse.m2e.pde.target.MavenTargetLocation;
 import org.eclipse.m2e.pde.target.MavenTargetLocationFactory;
 import org.eclipse.m2e.pde.ui.target.editor.MavenTargetLocationWizard;
+import org.eclipse.m2e.tests.common.MavenProjectHelpers;
 import org.eclipse.swt.dnd.Clipboard;
 import org.eclipse.swt.dnd.TextTransfer;
 import org.eclipse.swt.dnd.Transfer;
+import org.eclipse.swt.graphics.Point;
+import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Shell;
+import org.eclipse.swt.widgets.Table;
+import org.eclipse.swt.widgets.TableItem;
 import org.eclipse.swtbot.swt.finder.SWTBot;
 import org.eclipse.swtbot.swt.finder.utils.TableCollection;
+import org.eclipse.swtbot.swt.finder.waits.DefaultCondition;
 import org.eclipse.swtbot.swt.finder.widgets.SWTBotTable;
 import org.eclipse.ui.IWorkbench;
 import org.eclipse.ui.PlatformUI;
-import org.junit.After;
-import org.junit.Before;
-import org.junit.Test;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
 /**
  * Integration tests for {@code MavenTargetDependencyEditor} using SWTBot.
@@ -164,7 +170,7 @@ public class MavenTargetDependencyEditorTest {
 	private IWorkbench workbench;
 	private SWTBot robot;
 	
-	@Before
+	@BeforeEach
 	public void setUp() throws Exception {
 		if (Display.getCurrent() != null) {
 			fail("""
@@ -186,7 +192,7 @@ public class MavenTargetDependencyEditorTest {
 		robot = new SWTBot().shell("Maven Artifact Target Entry - Maven Central").bot();
 	}
 
-	@After
+	@AfterEach
 	public void tearDown() throws Exception {
 		if (wizardDialog != null) {
 			workbench.getDisplay().syncExec(wizardDialog::close);
@@ -196,6 +202,61 @@ public class MavenTargetDependencyEditorTest {
 	private void readAndDispatch() {
 		Display display = workbench.getDisplay();
 		display.syncExec(display::readAndDispatch);
+	}
+
+	/**
+	 * Processes the pending UI events. The dialog updates its table asynchronously
+	 * when its model changes, and a cell that is edited while such an update is
+	 * still pending may lose its new value.
+	 */
+	private void waitForUiUpdates() {
+		workbench.getDisplay().syncExec(MavenProjectHelpers::driveEvents);
+	}
+
+	/**
+	 * Activates the editor of the given cell and sets its text.
+	 */
+	private void editCell(SWTBotTable table, int row, int column, String text) {
+		waitForUiUpdates();
+		revealCell(table, row, column);
+		table.click(row, column);
+		// The cell editor is a child of the table. Looking it up in the whole dialog
+		// would silently return another text field if the editor is not active.
+		new SWTBot(table.widget).text().setText(text);
+	}
+
+	/**
+	 * Scrolls the given cell into view and waits until the table has stopped
+	 * scrolling. {@link SWTBotTable#click(int, int)} computes the position to
+	 * click before it selects the row, and selecting a row that is not visible
+	 * scrolls the table. The click then hits another row or no row at all, so the
+	 * wrong cell editor or none is activated.
+	 */
+	private void revealCell(SWTBotTable table, int row, int column) {
+		Table swtTable = table.widget;
+		robot.waitUntil(new DefaultCondition() {
+			private int lastTopIndex = -1;
+
+			@Override
+			public boolean test() throws Exception {
+				waitForUiUpdates();
+				return workbench.getDisplay().syncCall(() -> {
+					TableItem item = swtTable.getItem(row);
+					swtTable.showItem(item);
+					Rectangle bounds = item.getBounds(column);
+					Point center = new Point(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+					int topIndex = swtTable.getTopIndex();
+					boolean revealed = topIndex == lastTopIndex && item.equals(swtTable.getItem(center));
+					lastTopIndex = topIndex;
+					return revealed;
+				});
+			}
+
+			@Override
+			public String getFailureMessage() {
+				return "Cell (" + row + ", " + column + ") could not be scrolled into view";
+			}
+		});
 	}
 
 	/**
@@ -234,17 +295,14 @@ public class MavenTargetDependencyEditorTest {
 		assertEquals(table.cell(19, 3), "");
 		assertEquals(table.cell(19, 4), "jar");
 
-		assertFalse("Expected \"Update\" button to be disabled", robot.button("Update").isEnabled());
-		assertFalse("Expected \"Finish\" button to be disabled", robot.button("Finish").isEnabled());
-		// There is no elegant way to select the cell editor, but we
-		// know that it will be the first text widget in the dialog.
-		table.click(19, 0);
-		robot.text(0).setText("org.apache.commons");
-		table.click(19, 1);
-		robot.text(0).setText("commons-lang3");
-		table.click(19, 2);
-		robot.text(0).setText("3.12.0");
+		assertFalse(robot.button("Update").isEnabled(), "Expected \"Update\" button to be disabled");
+		assertFalse(robot.button("Finish").isEnabled(), "Expected \"Finish\" button to be disabled");
+		editCell(table, 19, 0, "org.apache.commons");
+		editCell(table, 19, 1, "commons-lang3");
+		editCell(table, 19, 2, "3.12.0");
+		waitForUiUpdates();
 		table.click(19, 3); // Close cell editor
+		waitForUiUpdates();
 
 		assertEquals(table.cell(19, 0), "org.apache.commons");
 		assertEquals(table.cell(19, 1), "commons-lang3");
@@ -252,8 +310,8 @@ public class MavenTargetDependencyEditorTest {
 		assertEquals(table.cell(19, 3), "");
 		assertEquals(table.cell(19, 4), "jar");
 
-		assertTrue("Expected \"Update\" button to be enabled", robot.button("Update").isEnabled());
-		assertTrue("Expected \"Finished\" button to be enabled", robot.button("Finish").isEnabled());
+		assertTrue(robot.button("Update").isEnabled(), "Expected \"Update\" button to be enabled");
+		assertTrue(robot.button("Finish").isEnabled(), "Expected \"Finished\" button to be enabled");
 	}
 
 	/**
@@ -291,13 +349,16 @@ public class MavenTargetDependencyEditorTest {
 	@Test
 	public void testEditCellsDirectly() throws Exception {
 		SWTBotTable table = robot.table();
-		table.click(0, 0);
-		robot.text("com.fasterxml.jackson.core").setText("a");
-		table.click(1, 1);
-		robot.text("jackson-core").setText("b");
-		table.click(2, 2);
-		robot.text("2.14.1").setText("c");
+		assertEquals(table.cell(0, 0), "com.fasterxml.jackson.core");
+		assertEquals(table.cell(1, 1), "jackson-core");
+		assertEquals(table.cell(2, 2), "2.14.1");
+
+		editCell(table, 0, 0, "a");
+		editCell(table, 1, 1, "b");
+		editCell(table, 2, 2, "c");
+		waitForUiUpdates();
 		table.click(0, 0); // Close cell editor
+		waitForUiUpdates();
 
 		assertEquals(table.cell(0, 0), "a");
 		assertEquals(table.cell(1, 1), "b");

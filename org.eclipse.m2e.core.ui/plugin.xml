@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  Copyright (c) 2007, 2008 Sonatype, Inc.
+  Copyright (c) 2007, 2026 Sonatype, Inc.
   All rights reserved. This program and the accompanying materials
   are made available under the terms of the Eclipse Public License 2.0
   which accompanies this distribution, and is available at
@@ -58,6 +58,21 @@
        <description>%m2.decorator.version.description</description>
        <enablement>
          <objectState name="nature" value="org.eclipse.m2e.core.maven2Nature"/>
+       </enablement>
+     </decorator>
+
+     <decorator id="org.eclipse.m2e.core.mavenProfileDecorator"
+                adaptable="true"
+                label="%m2.decorator.profile.name"
+                lightweight="true"
+                class="org.eclipse.m2e.core.ui.internal.MavenProfileDecorator"
+                state="false">
+       <description>%m2.decorator.profile.description</description>
+       <enablement>
+         <and>
+           <objectClass name="org.eclipse.core.resources.IProject"/>
+           <objectState name="nature" value="org.eclipse.m2e.core.maven2Nature"/>
+         </and>
        </enablement>
      </decorator>
    </extension>
@@ -298,14 +313,6 @@
       <objectContribution id="org.eclipse.m2e.core.openAetherPomDependencyNode"
           objectClass="org.eclipse.aether.graph.DependencyNode"
           adaptable="false">
-        <action id="org.eclipse.m2e.core.ui.openPomDependency"
-                class="org.eclipse.m2e.core.ui.internal.actions.OpenPomAction"
-                label="%openpomaction.label"
-                enablesFor="1"/>
-      </objectContribution>
-      <objectContribution id="org.eclipse.m2e.core.openPomDependency"
-            objectClass="org.eclipse.m2e.model.edit.pom.Dependency"
-            adaptable="false">
         <action id="org.eclipse.m2e.core.ui.openPomDependency"
                 class="org.eclipse.m2e.core.ui.internal.actions.OpenPomAction"
                 label="%openpomaction.label"
@@ -635,19 +642,6 @@
       <contexts
             file="helpContext.xml">
       </contexts>
-   </extension>
-   <extension
-         point="org.eclipse.core.runtime.adapters">
-      <factory
-            adaptableType="org.eclipse.m2e.core.ui.internal.views.nodes.IndexedArtifactFileNode"
-            class="org.eclipse.m2e.core.ui.internal.views.nodes.IndexedArtifactFileNode$AdapterFactory">
-         <adapter
-               type="org.eclipse.m2e.core.internal.index.IndexedArtifactFile">
-         </adapter>
-         <adapter
-               type="org.eclipse.m2e.core.embedder.ArtifactKey">
-         </adapter>
-      </factory>
    </extension>
     <extension point="org.eclipse.ui.navigator.navigatorContent">
 	    <commonFilter

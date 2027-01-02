@@ -1,5 +1,5 @@
 /*******************************************************************************
- * Copyright (c) 2010 Sonatype, Inc.
+ * Copyright (c) 2010, 2026 Sonatype, Inc.
  * All rights reserved. This program and the accompanying materials
  * are made available under the terms of the Eclipse Public License 2.0
  * which accompanies this distribution, and is available at
@@ -23,44 +23,42 @@ import static org.eclipse.m2e.core.ui.internal.editing.PomEdits.childEquals;
 import static org.eclipse.m2e.core.ui.internal.editing.PomEdits.findChild;
 import static org.eclipse.m2e.core.ui.internal.editing.PomEdits.findChilds;
 import static org.eclipse.m2e.core.ui.internal.editing.PomEdits.getTextValue;
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertThrows;
-import static org.junit.Assert.assertTrue;
+import static org.eclipse.m2e.tests.common.MavenProjectHelpers.importProjects;
+import static org.eclipse.m2e.tests.common.MavenProjectHelpers.monitor;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
 
-import org.junit.Test;
-
-import org.w3c.dom.Element;
-
+import org.apache.maven.model.Dependency;
+import org.apache.maven.project.MavenProject;
 import org.eclipse.core.resources.IFile;
 import org.eclipse.core.resources.IProject;
 import org.eclipse.core.runtime.CoreException;
-import org.eclipse.swt.graphics.Color;
-import org.eclipse.swt.widgets.Display;
-import org.eclipse.wst.sse.core.StructuredModelManager;
-import org.eclipse.wst.sse.core.internal.provisional.IStructuredModel;
-import org.eclipse.wst.xml.core.internal.provisional.document.IDOMModel;
-
-import org.apache.maven.model.Dependency;
-import org.apache.maven.project.MavenProject;
-
 import org.eclipse.m2e.core.MavenPlugin;
-import org.eclipse.m2e.core.embedder.IMaven;
 import org.eclipse.m2e.core.project.IMavenProjectFacade;
 import org.eclipse.m2e.core.project.IMavenProjectRegistry;
 import org.eclipse.m2e.core.project.ResolverConfiguration;
 import org.eclipse.m2e.core.ui.internal.editing.PomEdits;
 import org.eclipse.m2e.core.ui.internal.editing.PomEdits.CompoundOperation;
-import org.eclipse.m2e.tests.common.AbstractMavenProjectTestCase;
+import org.eclipse.m2e.tests.common.MavenProjectTest;
+import org.eclipse.swt.graphics.Color;
+import org.eclipse.swt.widgets.Display;
+import org.eclipse.wst.sse.core.StructuredModelManager;
+import org.eclipse.wst.sse.core.internal.provisional.IStructuredModel;
+import org.eclipse.wst.xml.core.internal.provisional.document.IDOMModel;
+import org.junit.jupiter.api.Test;
+import org.w3c.dom.Element;
 
 
-public class ManageDependenciesDialogTest extends AbstractMavenProjectTestCase {
+@MavenProjectTest
+public class ManageDependenciesDialogTest {
   private static final String TEST_VERSION = "1.0.0";
 
   public static String TEST_GROUP_ID = "org.eclipse.m2e.tests";
@@ -90,9 +88,6 @@ public class ManageDependenciesDialogTest extends AbstractMavenProjectTestCase {
 
     Display.getDefault().syncExec(() -> foreground = provider.getForeground(project));
     assertNull(foreground);
-
-    IMaven maven = MavenPlugin.getMaven();
-    maven.detachFromSession(project);
 
     final MavenProject project2 = project.getParent();
     assertNotNull(project2);
@@ -455,7 +450,7 @@ public class ManageDependenciesDialogTest extends AbstractMavenProjectTestCase {
   protected void checkContainsDependency(Element deps, String group, String artifact, String version) {
     Element dep = findChild(deps, DEPENDENCY, childEquals(GROUP_ID, group), childEquals(ARTIFACT_ID, artifact),
         childEquals(VERSION, version));
-    assertNotNull("Dependency '" + group + "-" + artifact + "-" + version + "' not found.", dep);
+    assertNotNull(dep, "Dependency '" + group + "-" + artifact + "-" + version + "' not found.");
   }
 
   protected MavenProject getMavenProject(String groupID, String artifactID, String version) throws CoreException {

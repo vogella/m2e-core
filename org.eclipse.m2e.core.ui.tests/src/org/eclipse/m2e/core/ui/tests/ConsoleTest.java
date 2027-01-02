@@ -1,5 +1,5 @@
 /*******************************************************************************
- * Copyright (c) 2021-2022 Red Hat, Inc.
+ * Copyright (c) 2021, 2026 Red Hat, Inc.
  * All rights reserved. This program and the accompanying materials
  * are made available under the terms of the Eclipse Public License 2.0
  * which accompanies this distribution, and is available at
@@ -19,13 +19,13 @@ import static java.util.function.Predicate.not;
 import static java.util.stream.Collectors.toList;
 import static org.eclipse.m2e.actions.MavenLaunchConstants.ATTR_COLOR_VALUE_ALWAYS;
 import static org.eclipse.m2e.actions.MavenLaunchConstants.ATTR_COLOR_VALUE_NEVER;
+import static org.eclipse.m2e.tests.common.MavenProjectHelpers.monitor;
 import static org.hamcrest.CoreMatchers.containsString;
-import static org.hamcrest.CoreMatchers.instanceOf;
-import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
-import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.fail;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import java.io.File;
 import java.io.IOException;
@@ -69,26 +69,28 @@ import org.eclipse.m2e.core.project.IProjectConfigurationManager;
 import org.eclipse.m2e.core.project.MavenProjectInfo;
 import org.eclipse.m2e.core.project.ProjectImportConfiguration;
 import org.eclipse.m2e.editor.pom.MavenPomEditor;
-import org.eclipse.m2e.tests.common.AbstractMavenProjectTestCase;
+import org.eclipse.m2e.tests.common.MavenProjectTest;
 import org.eclipse.pde.internal.ui.editor.plugin.ManifestEditor;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.ui.IWorkbenchPart;
 import org.eclipse.ui.PlatformUI;
 import org.eclipse.ui.console.ConsolePlugin;
 import org.eclipse.ui.console.IConsole;
+import org.eclipse.ui.console.IConsoleConstants;
 import org.eclipse.ui.console.IConsoleListener;
 import org.eclipse.ui.console.IConsoleManager;
 import org.eclipse.ui.console.TextConsole;
 import org.eclipse.ui.internal.console.ConsoleHyperlinkPosition;
-import org.junit.BeforeClass;
-import org.junit.Test;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
 
 @SuppressWarnings("restriction")
-public class ConsoleTest extends AbstractMavenProjectTestCase {
+@MavenProjectTest
+public class ConsoleTest {
 
 	private static Display display;
 
-	@BeforeClass
+	@BeforeAll
 	public static void initialize() throws CoreException {
 		display = PlatformUI.getWorkbench().getDisplay();
 		if (display.getThread() == Thread.currentThread()) {
@@ -113,10 +115,8 @@ public class ConsoleTest extends AbstractMavenProjectTestCase {
 
 		String consoleText = display.syncCall(document::get); // final document content could have changed
 
-		assertTrue("Expecting BUILD SUCCESS in console output but got:\n" + consoleText,
-				lines(consoleText).anyMatch(l -> l.equals("[INFO] BUILD SUCCESS")));
-		assertTrue("Expecting no 'multiple SLF4J bindings'-Warning in console output but got:\n" + consoleText,
-				lines(consoleText).noneMatch(l -> l.contains("SLF4J: Class path contains multiple SLF4J bindings")));
+		assertTrue(lines(consoleText).anyMatch(l -> l.equals("[INFO] BUILD SUCCESS")), "Expecting BUILD SUCCESS in console output but got:\n" + consoleText);
+		assertTrue(lines(consoleText).noneMatch(l -> l.contains("SLF4J: Class path contains multiple SLF4J bindings")), "Expecting no 'multiple SLF4J bindings'-Warning in console output but got:\n" + consoleText);
 	}
 
 	private static final String MAVEN_PROJECT = "simple.projectWithJUnit-5_Test";
@@ -199,8 +199,8 @@ public class ConsoleTest extends AbstractMavenProjectTestCase {
 		});
 		IWorkbenchPart activePart = display.syncCall( // get activePart in subsequent display.syncCall to await updates
 				() -> PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage().getActivePart());
-		assertEquals("Expected window part has not been opened", expectedEditorTitle, activePart.getTitle());
-		assertThat("Expected window part has not been opened", activePart, is(instanceOf((Class<?>) expectedPartType)));
+		assertEquals(expectedEditorTitle, activePart.getTitle(), "Expected window part has not been opened");
+		assertInstanceOf(expectedPartType, activePart, "Expected window part has not been opened");
 	}
 
 	private static void assertDebugeePrintOutAndDebuggerLaunch(IDocument document, String debugLaunchName, String port)
@@ -222,8 +222,8 @@ public class ConsoleTest extends AbstractMavenProjectTestCase {
 		while (!debugLaunch.isTerminated() && System.currentTimeMillis() - startTime < 10000) {
 			Thread.onSpinWait();
 		}
-		assertTrue("Debug launch " + debugLaunch.getLaunchConfiguration().getName()
-				+ " is not terminated yet after waiting for 10 seconds", debugLaunch.isTerminated());
+		assertTrue(debugLaunch.isTerminated(), "Debug launch " + debugLaunch.getLaunchConfiguration().getName()
+				+ " is not terminated yet after waiting for 10 seconds");
 	}
 
 	// --- common utility methods ---
@@ -287,6 +287,35 @@ public class ConsoleTest extends AbstractMavenProjectTestCase {
 		}
 	}
 
+	private static final int BUILD_TIMEOUT_SECONDS = 120;
+
+	/**
+	 * The launched build uses the embedded Maven 3.9, which doesn't recognize the
+	 * repository IDs a Maven 3.10 build records in {@code _remote.repositories}
+	 * and would download every cached artifact again. Using a tracking file nobody
+	 * has written yet makes it use the cached artifacts as they are.
+	 * <p>
+	 * TODO: remove once the embedded Maven runtime records the same repository IDs
+	 * as the Maven version CI builds with (Maven 3.10 update), and check that the
+	 * launched build then reuses the cached artifacts without this property.
+	 */
+	private static final String TRACKING_FILENAME_PROPERTY = "aether.enhancedLocalRepository.trackingFilename=_m2e-console-test.repositories";
+
+	/**
+	 * Artifacts the outer build doesn't use (for example the JUnit Platform
+	 * launcher) still have to be downloaded. Parallel downloads from the CI mirror
+	 * intermittently fail with TLS session resumption errors ("No PSK available.
+	 * Unable to resume.", "peer not authenticated"), which Maven doesn't retry, so
+	 * download one artifact at a time.
+	 * <p>
+	 * TODO: investigate why TLS session resumption against the CI mirror fails, and
+	 * whether the launched build can run without any downloads (for example by
+	 * having the outer build resolve the Surefire providers and JUnit Platform
+	 * launcher the test projects need, or by running it offline). Remove this
+	 * property once downloads are no longer needed or reliable again.
+	 */
+	private static final String SERIAL_DOWNLOADS_PROPERTY = "aether.connector.basic.threads=1";
+
 	@SafeVarargs
 	private static IDocument runMavenBuild(String pomDir, String mode, int attrColorValue,
 			Entry<String, String>... properties) throws Exception {
@@ -304,17 +333,26 @@ public class ConsoleTest extends AbstractMavenProjectTestCase {
 		// significant lines
 		wc.setAttribute(MavenLaunchConstants.ATTR_COLOR, attrColorValue);
 		wc.setAttribute(MavenLaunchConstants.ATTR_PROPERTIES,
-				Arrays.stream(properties).map(e -> e.getKey() + "=" + e.getValue()).collect(toList()));
+				Stream.concat(Stream.of(TRACKING_FILENAME_PROPERTY, SERIAL_DOWNLOADS_PROPERTY),
+						Arrays.stream(properties).map(e -> e.getKey() + "=" + e.getValue())).collect(toList()));
 		wc.launch(mode, new NullProgressMonitor());
 
 		IConsole mavenConsole = consoleAfterStartSupplier.get(30, TimeUnit.SECONDS);
 		IDocument document = ((TextConsole) mavenConsole).getDocument();
 
+		CountDownLatch outputComplete = new CountDownLatch(1);
+		mavenConsole.addPropertyChangeListener(event -> {
+			if (IConsoleConstants.P_CONSOLE_OUTPUT_COMPLETE.equals(event.getProperty())) {
+				outputComplete.countDown();
+			}
+		});
+
 		CountDownLatch finishedRead = new CountDownLatch(1);
 		document.addDocumentListener(new IDocumentListener() {
 			@Override
 			public void documentChanged(DocumentEvent event) {
-				if (isBuildFinished(event.getText())) {
+				// Check the whole document, the last line may be split across several updates.
+				if (isBuildFinished(event.getDocument().get())) {
 					finishedRead.countDown(); // called from UI-Thread where the document updates are performed too
 				}
 			}
@@ -327,8 +365,21 @@ public class ConsoleTest extends AbstractMavenProjectTestCase {
 		// First check if the full build print-out was already written. If not, wait
 		// for the document-listener's signal
 		String consoleText = display.syncCall(document::get);
-		if (!isBuildFinished(consoleText) && !finishedRead.await(120, TimeUnit.SECONDS)) {
-			fail("Build timed out.");
+		if (!isBuildFinished(consoleText) && !finishedRead.await(BUILD_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+			consoleText = display.syncCall(document::get);
+			// Stop the still running build, so that its files can be deleted in tearDown
+			for (ILaunch launch : launchManager.getLaunches()) {
+				if (launch.canTerminate()) {
+					launch.terminate();
+				}
+			}
+			fail("Build timed out after " + BUILD_TIMEOUT_SECONDS + " seconds. Console output:\n" + consoleText);
+		}
+		// The hyper-links are added to the document by a background job, some time
+		// after the text they are computed from. Wait until the console has processed
+		// all its output, otherwise some links may still be missing.
+		if (!outputComplete.await(30, TimeUnit.SECONDS)) {
+			fail("Console output has not been completely processed.");
 		}
 		return document;
 	}

@@ -1,5 +1,5 @@
 /*******************************************************************************
- * Copyright (c) 2008-2010 Sonatype, Inc.
+ * Copyright (c) 2008-2026 Sonatype, Inc.
  * All rights reserved. This program and the accompanying materials
  * are made available under the terms of the Eclipse Public License 2.0
  * which accompanies this distribution, and is available at
@@ -15,16 +15,16 @@ package org.eclipse.m2e.tests.common;
 
 import java.io.File;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
-import org.junit.Assert;
+import org.junit.jupiter.api.Assertions;
 
 import org.eclipse.core.resources.IMarker;
 import org.eclipse.core.resources.IProject;
@@ -37,8 +37,6 @@ import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.core.runtime.Status;
 
-import org.codehaus.plexus.util.FileUtils;
-
 import org.apache.maven.project.MavenProject;
 
 import org.eclipse.m2e.core.internal.IMavenConstants;
@@ -48,6 +46,12 @@ import org.eclipse.m2e.core.project.configurator.MojoExecutionKey;
 
 @SuppressWarnings("restriction")
 public class WorkspaceHelpers {
+
+  /**
+   * How long {@link #assertMarker(String, int, String, Integer, String, IProject)} waits for an expected marker.
+   */
+  private static final long MARKER_TIMEOUT = TimeUnit.SECONDS.toMillis(10);
+
   public static String getModelId(MavenProject mavenProject) {
     return mavenProject.getGroupId() + ":" + mavenProject.getArtifactId() + ":" + mavenProject.getVersion();
   }
@@ -93,11 +97,7 @@ public class WorkspaceHelpers {
     if(files != null) {
       for(File file : files) {
         if(!".metadata".equals(file.getName())) {
-          if(file.isDirectory()) {
-            FileUtils.deleteDirectory(file);
-          } else {
-            Files.delete(file.toPath());
-          }
+          FileHelpers.deleteRecursively(file);
         }
       }
     }
@@ -119,6 +119,9 @@ public class WorkspaceHelpers {
       return "Type=" + marker.getType() + ":Message=" + marker.getAttribute(IMarker.MESSAGE) + ":LineNumber="
           + marker.getAttribute(IMarker.LINE_NUMBER);
     } catch(CoreException ex) {
+      if(!marker.exists()) {
+        return "Deleted marker " + marker.getId();
+      }
       throw new IllegalStateException(ex);
     }
   }
@@ -159,12 +162,12 @@ public class WorkspaceHelpers {
 
   public static void assertNoErrors(IProject project) throws CoreException {
     List<IMarker> markers = findErrorMarkers(project);
-    Assert.assertEquals("Unexpected error markers " + toString(markers), 0, markers.size());
+    Assertions.assertEquals(0, markers.size(), "Unexpected error markers " + toString(markers));
   }
 
   public static void assertNoWarnings(IProject project) throws CoreException {
     List<IMarker> markers = findWarningMarkers(project);
-    Assert.assertEquals("Unexpected warning markers " + toString(markers), 0, markers.size());
+    Assertions.assertEquals(0, markers.size(), "Unexpected warning markers " + toString(markers));
   }
 
   public static IMarker assertErrorMarker(String type, String message, Integer lineNumber, String resourceRelativePath,
@@ -190,14 +193,15 @@ public class WorkspaceHelpers {
         continue;
       }
       if(type != null && type.startsWith(IMavenConstants.MARKER_ID)) {
-        Assert.assertEquals("Marker not persistent:" + toString(marker), false, marker.getAttribute(IMarker.TRANSIENT));
+        Assertions.assertEquals(false, marker.getAttribute(IMarker.TRANSIENT),
+            "Marker not persistent:" + toString(marker));
       }
 
       if(resourceRelativePath == null) {
         resourceRelativePath = "";
       }
-      Assert.assertEquals("Marker not on the expected resource:" + toString(marker), resourceRelativePath,
-          marker.getResource().getProjectRelativePath().toString());
+      Assertions.assertEquals(resourceRelativePath, marker.getResource().getProjectRelativePath().toString(),
+          "Marker not on the expected resource:" + toString(marker));
 
       return marker;
     }
@@ -216,85 +220,102 @@ public class WorkspaceHelpers {
 
   public static IMarker assertMarker(String type, int severity, String message, Integer lineNumber,
       String resourceRelativePath, IProject project) throws Exception {
-    List<IMarker> markers = findMarkers(project, severity);
-    IMarker marker = findMarker(type, message, lineNumber, resourceRelativePath, markers);
-    if(marker == null) {
-      Assert.fail(
-          "Expected marker not found. Found " + (markers.isEmpty() ? "no markers" : "markers :") + toString(markers));
+    // markers are often deleted and created again by background jobs, so a marker can disappear while it is looked at
+    // and the expected one can (re)appear late
+    long deadline = System.currentTimeMillis() + MARKER_TIMEOUT;
+    while(true) {
+      List<IMarker> markers = findMarkers(project, severity);
+      try {
+        IMarker marker = findMarker(type, message, lineNumber, resourceRelativePath, markers);
+        if(marker != null) {
+          Assertions.assertTrue(marker.isSubtypeOf(IMarker.PROBLEM),
+              "Marker type " + type + " is not a subtype of " + IMarker.PROBLEM);
+          return marker;
+        }
+        if(System.currentTimeMillis() > deadline) {
+          Assertions.fail("Expected marker not found. Found " + (markers.isEmpty() ? "no markers" : "markers :")
+              + toString(markers));
+        }
+      } catch(CoreException ex) {
+        // a marker was deleted while it was looked at
+        if(System.currentTimeMillis() > deadline) {
+          throw ex;
+        }
+      }
+      // callers already waited for the jobs that create the markers, only bridge the time until a marker is recreated
+      Thread.sleep(100);
     }
-    Assert.assertTrue("Marker type " + type + " is not a subtype of " + IMarker.PROBLEM,
-        marker.isSubtypeOf(IMarker.PROBLEM));
-    return marker;
   }
 
   public static void assertLifecycleIdErrorMarkerAttributes(IProject project, String lifecycleId) throws CoreException {
     List<IMarker> errorMarkers = WorkspaceHelpers.findErrorMarkers(project);
-    Assert.assertNotNull(errorMarkers);
-    Assert.assertEquals(WorkspaceHelpers.toString(errorMarkers), 1, errorMarkers.size());
+    Assertions.assertNotNull(errorMarkers);
+    Assertions.assertEquals(1, errorMarkers.size(), WorkspaceHelpers.toString(errorMarkers));
     assertLifecycleIdErrorMarkerAttributes(errorMarkers.get(0), lifecycleId);
   }
 
   public static void assertConfiguratorErrorMarkerAttributes(IProject project, String configuratorId)
       throws CoreException {
     List<IMarker> errorMarkers = WorkspaceHelpers.findErrorMarkers(project);
-    Assert.assertNotNull(errorMarkers);
-    Assert.assertEquals(WorkspaceHelpers.toString(errorMarkers), 1, errorMarkers.size());
+    Assertions.assertNotNull(errorMarkers);
+    Assertions.assertEquals(1, errorMarkers.size(), WorkspaceHelpers.toString(errorMarkers));
     assertConfiguratorErrorMarkerAttributes(errorMarkers.get(0), configuratorId);
   }
 
   public static void assertLifecycleIdErrorMarkerAttributes(IMarker marker, String lifecycleId) {
-    Assert.assertEquals("Marker's editor hint", IMavenConstants.EDITOR_HINT_UNKNOWN_LIFECYCLE_ID,
-        marker.getAttribute(IMavenConstants.MARKER_ATTR_EDITOR_HINT, null));
-    Assert.assertEquals("Marker's lifecycle", lifecycleId,
-        marker.getAttribute(IMavenConstants.MARKER_ATTR_LIFECYCLE_PHASE, null));
+    Assertions.assertEquals(IMavenConstants.EDITOR_HINT_UNKNOWN_LIFECYCLE_ID,
+        marker.getAttribute(IMavenConstants.MARKER_ATTR_EDITOR_HINT, null), "Marker's editor hint");
+    Assertions.assertEquals(lifecycleId,
+        marker.getAttribute(IMavenConstants.MARKER_ATTR_LIFECYCLE_PHASE, null), "Marker's lifecycle");
   }
 
   public static void assertConfiguratorErrorMarkerAttributes(IMarker marker, String configuratorId) {
-    Assert.assertEquals("Marker's editor hint", IMavenConstants.EDITOR_HINT_MISSING_CONFIGURATOR,
-        marker.getAttribute(IMavenConstants.MARKER_ATTR_EDITOR_HINT, null));
-    Assert.assertEquals("Marker's ConfiguratorID", configuratorId,
-        marker.getAttribute(IMavenConstants.MARKER_ATTR_CONFIGURATOR_ID, null));
+    Assertions.assertEquals(IMavenConstants.EDITOR_HINT_MISSING_CONFIGURATOR,
+        marker.getAttribute(IMavenConstants.MARKER_ATTR_EDITOR_HINT, null), "Marker's editor hint");
+    Assertions.assertEquals(configuratorId,
+        marker.getAttribute(IMavenConstants.MARKER_ATTR_CONFIGURATOR_ID, null), "Marker's ConfiguratorID");
   }
 
   public static void assertErrorMarkerAttributes(IMarker marker, MojoExecutionKey mojoExecution) {
-    Assert.assertEquals(IMavenConstants.EDITOR_HINT_NOT_COVERED_MOJO_EXECUTION,
+    Assertions.assertEquals(IMavenConstants.EDITOR_HINT_NOT_COVERED_MOJO_EXECUTION,
         marker.getAttribute(IMavenConstants.MARKER_ATTR_EDITOR_HINT, null));
     //TODO what parameters are important here for the hints?
-    Assert.assertEquals("Marker's groupID", mojoExecution.groupId(),
-        marker.getAttribute(IMavenConstants.MARKER_ATTR_GROUP_ID, null));
-    Assert.assertEquals("Marker's artifactId", mojoExecution.artifactId(),
-        marker.getAttribute(IMavenConstants.MARKER_ATTR_ARTIFACT_ID, null));
-    Assert.assertEquals("Marker's executionId", mojoExecution.executionId(),
-        marker.getAttribute(IMavenConstants.MARKER_ATTR_EXECUTION_ID, null));
-    Assert.assertEquals("Marker's goal", mojoExecution.goal(),
-        marker.getAttribute(IMavenConstants.MARKER_ATTR_GOAL, null));
-    Assert.assertEquals("Marker's version", mojoExecution.version(),
-        marker.getAttribute(IMavenConstants.MARKER_ATTR_VERSION, null));
-    Assert.assertEquals("Marker's lifecyclePhase", mojoExecution.lifecyclePhase(),
-        marker.getAttribute(IMavenConstants.MARKER_ATTR_LIFECYCLE_PHASE, null));
+    Assertions.assertEquals(mojoExecution.groupId(),
+        marker.getAttribute(IMavenConstants.MARKER_ATTR_GROUP_ID, null), "Marker's groupID");
+    Assertions.assertEquals(mojoExecution.artifactId(),
+        marker.getAttribute(IMavenConstants.MARKER_ATTR_ARTIFACT_ID, null), "Marker's artifactId");
+    Assertions.assertEquals(mojoExecution.executionId(),
+        marker.getAttribute(IMavenConstants.MARKER_ATTR_EXECUTION_ID, null), "Marker's executionId");
+    Assertions.assertEquals(mojoExecution.goal(),
+        marker.getAttribute(IMavenConstants.MARKER_ATTR_GOAL, null), "Marker's goal");
+    Assertions.assertEquals(mojoExecution.version(),
+        marker.getAttribute(IMavenConstants.MARKER_ATTR_VERSION, null), "Marker's version");
+    Assertions.assertEquals(mojoExecution.lifecyclePhase(),
+        marker.getAttribute(IMavenConstants.MARKER_ATTR_LIFECYCLE_PHASE, null), "Marker's lifecyclePhase");
   }
 
   public static void assertMarkerLocation(SourceLocation markerLocation, IMarker marker) throws CoreException {
-    Assert.assertEquals("Wrong line number", markerLocation.getLineNumber(), marker.getAttribute(IMarker.LINE_NUMBER));
-    Assert.assertEquals("Wrong column start", markerLocation.getColumnStart(),
-        marker.getAttribute(IMavenConstants.MARKER_COLUMN_START));
-    Assert.assertEquals("Wrong column end", markerLocation.getColumnEnd(),
-        marker.getAttribute(IMavenConstants.MARKER_COLUMN_END));
+    Assertions.assertEquals(markerLocation.getLineNumber(), marker.getAttribute(IMarker.LINE_NUMBER),
+        "Wrong line number");
+    Assertions.assertEquals(markerLocation.getColumnStart(),
+        marker.getAttribute(IMavenConstants.MARKER_COLUMN_START), "Wrong column start");
+    Assertions.assertEquals(markerLocation.getColumnEnd(),
+        marker.getAttribute(IMavenConstants.MARKER_COLUMN_END), "Wrong column end");
 
     markerLocation = markerLocation.getLinkedLocation();
     if(markerLocation == null) {
       return;
     }
 
-    Assert.assertEquals("Wrong cause resource path", markerLocation.getResourcePath(),
-        marker.getAttribute(IMavenConstants.MARKER_CAUSE_RESOURCE_PATH));
-    Assert.assertEquals("Wrong cause resource id", markerLocation.getResourceId(),
-        marker.getAttribute(IMavenConstants.MARKER_CAUSE_RESOURCE_ID));
-    Assert.assertEquals("Wrong cause line number", markerLocation.getLineNumber(),
-        marker.getAttribute(IMavenConstants.MARKER_CAUSE_LINE_NUMBER));
-    Assert.assertEquals("Wrong cause column start", markerLocation.getColumnStart(),
-        marker.getAttribute(IMavenConstants.MARKER_CAUSE_COLUMN_START));
-    Assert.assertEquals("Wrong cause column end", markerLocation.getColumnEnd(),
-        marker.getAttribute(IMavenConstants.MARKER_CAUSE_COLUMN_END));
+    Assertions.assertEquals(markerLocation.getResourcePath(),
+        marker.getAttribute(IMavenConstants.MARKER_CAUSE_RESOURCE_PATH), "Wrong cause resource path");
+    Assertions.assertEquals(markerLocation.getResourceId(),
+        marker.getAttribute(IMavenConstants.MARKER_CAUSE_RESOURCE_ID), "Wrong cause resource id");
+    Assertions.assertEquals(markerLocation.getLineNumber(),
+        marker.getAttribute(IMavenConstants.MARKER_CAUSE_LINE_NUMBER), "Wrong cause line number");
+    Assertions.assertEquals(markerLocation.getColumnStart(),
+        marker.getAttribute(IMavenConstants.MARKER_CAUSE_COLUMN_START), "Wrong cause column start");
+    Assertions.assertEquals(markerLocation.getColumnEnd(),
+        marker.getAttribute(IMavenConstants.MARKER_CAUSE_COLUMN_END), "Wrong cause column end");
   }
 }
